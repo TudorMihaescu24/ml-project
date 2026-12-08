@@ -1,0 +1,182 @@
+\documentclass[12pt,a4paper]{report}
+\usepackage{cs}
+\usepackage{times}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{ae,aecompl}
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[hidelinks]{hyperref}
+
+\singlespace
+\setlength{\oddsidemargin}{0pt}
+\renewcommand{\thesection}{\arabic{section}}
+\renewcommand{\theequation}{\arabic{equation}}
+\renewcommand{\thetable}{\arabic{table}}
+
+\begin{document}
+\pagestyle{plain}
+
+\vspace*{-2.5cm}
+\begin{center}
+\includegraphics[width=14.5cm]{tucn.jpg}
+
+\textbf{FACULTY OF AUTOMATION AND COMPUTER SCIENCE}\\
+\textbf{COMPUTER SCIENCE DEPARTMENT}
+
+\vspace{0.6cm}
+{\Large \textbf{Logistic regression and Random Forest for medical data}\par}
+\vspace{0.2cm}
+Machine Learning assignment, mathematical documentation\\
+Tudor MIHAESCU, December 2026
+\end{center}
+
+\section{Problem and notation}
+
+The project uses two medical datasets, and both are binary classification problems. In the arrhythmia dataset, $y = 1$ means that the patient has some form of arrhythmia. It has only 430 patients after cleaning, but 261 features. In the diabetes dataset, $y = 1$ means that the patient was readmitted to the hospital, and there are about 100\,000 visits.
+
+I follow the notation from the lectures. There are $n$ samples with $m$ features. Sample $i$ is the vector $x^{(i)} \in \mathbb{R}^{m+1}$, where $x_0^{(i)} = 1$ is added for the bias, and its label is $y^{(i)} \in \{0, 1\}$. The samples are the rows of the matrix $X$, and $w \in \mathbb{R}^{m+1}$ holds the weights.
+
+\section{Preprocessing}
+
+Missing numbers in the arrhythmia data are replaced with the median of the column, since a few extreme values would pull the mean but not the median. Numeric columns are then standardized:
+\begin{equation}
+x_j' = \frac{x_j - \mu_j}{s_j}, \qquad
+\mu_j = \frac{1}{n}\sum_{i=1}^{n} x_j^{(i)}, \qquad
+s_j^2 = \frac{1}{n}\sum_{i=1}^{n}\left(x_j^{(i)} - \mu_j\right)^2 .
+\end{equation}
+The new column has mean $\frac{1}{s_j}(\mu_j - \mu_j) = 0$ and variance $\frac{1}{s_j^2}\,s_j^2 = 1$. Without this step, one learning rate would not suit all the weights, and the L2 penalty from Section \ref{sec:l2} would depend on the units of each feature.
+
+Text columns in the diabetes data are one-hot encoded: a column with categories $c_1, \dots, c_K$ becomes $K$ columns, and column $k$ is 1 when $x = c_k$ and 0 otherwise. The medians, means, deviations and categories come from the training data only.
+
+\section{Logistic regression}
+
+The model computes a linear score $z = w^T x$ and turns it into a probability with the sigmoid function:
+\begin{equation}
+h_w(x) = P(y = 1 \mid x; w) = \sigma(z) = \frac{1}{1 + e^{-z}} .
+\end{equation}
+The predicted class is 1 when $h_w(x) \geq t$. Since $\sigma$ is increasing, this is equivalent to $w^T x \geq \log\frac{t}{1-t}$, so the decision boundary is a hyperplane, and changing $t$ moves it parallel to itself. For $t = 0.5$ it is $w^T x = 0$.
+
+The gradient below needs the derivative of the sigmoid:
+\begin{equation}
+\sigma'(z) = \frac{e^{-z}}{(1 + e^{-z})^2}
+= \frac{1}{1 + e^{-z}} \cdot \frac{e^{-z}}{1 + e^{-z}}
+= \sigma(z)\left(1 - \sigma(z)\right).
+\label{eq:sigmoid}
+\end{equation}
+
+\subsection*{Cost function}
+
+A label is a Bernoulli variable, so $P(y \mid x; w) = h_w(x)^{y}(1 - h_w(x))^{1-y}$. For independent samples, the likelihood is the product of these probabilities. Maximizing it is the same as minimizing its negative logarithm, which divided by $n$ gives the binary cross-entropy:
+\begin{equation}
+J(w) = -\frac{1}{n}\sum_{i=1}^{n}\left[ y^{(i)}\log h_w(x^{(i)}) + \left(1 - y^{(i)}\right)\log\left(1 - h_w(x^{(i)})\right)\right].
+\label{eq:cost}
+\end{equation}
+
+\subsection*{Gradient}
+
+For one sample, let $h = \sigma(w^T x)$ and $C = -y\log h - (1-y)\log(1-h)$. The chain rule and equation (\ref{eq:sigmoid}) give
+\begin{equation}
+\frac{\partial C}{\partial w_j}
+= \frac{\partial C}{\partial h}\cdot\frac{\partial h}{\partial z}\cdot\frac{\partial z}{\partial w_j}
+= \frac{h - y}{h(1-h)} \cdot h(1-h) \cdot x_j
+= (h - y)\,x_j ,
+\end{equation}
+where the first factor comes from $-\frac{y}{h} + \frac{1-y}{1-h} = \frac{h-y}{h(1-h)}$. Averaged over all the samples, with $h = \sigma(Xw)$ now a vector,
+\begin{equation}
+\nabla J(w) = \frac{1}{n}X^T(h - y) .
+\label{eq:gradient}
+\end{equation}
+
+\subsection*{Convexity}
+
+Differentiating (\ref{eq:gradient}) again gives the Hessian $H = \frac{1}{n}X^T S X$, where $S$ is the diagonal matrix with entries $h^{(i)}(1 - h^{(i)})$. For any vector $v$,
+\begin{equation}
+v^T H v = \frac{1}{n}\sum_{i=1}^{n} h^{(i)}\left(1 - h^{(i)}\right)\left(v^T x^{(i)}\right)^2 \geq 0 ,
+\end{equation}
+so $J$ is convex and any local minimum is a global one. The squared error loses this property when it is combined with the sigmoid.
+
+\subsection*{Gradient descent}
+
+Setting the gradient to zero has no closed-form solution in general, so the weights start from 0 and are updated 1000 times with $\alpha = 0.1$:
+\begin{equation}
+w \leftarrow w - \alpha\nabla J(w) .
+\end{equation}
+By the first-order Taylor expansion, $J(w - \alpha\nabla J) \approx J(w) - \alpha\left\|\nabla J(w)\right\|^2$. The cost goes down as long as $\alpha$ is small enough for the approximation to hold.
+
+As a check by hand, take two samples with one feature, $x_1^{(1)} = 2$, $y^{(1)} = 1$ and $x_1^{(2)} = -1$, $y^{(2)} = 0$. With $w = (0, 0)$ both predictions are $0.5$ and $J = \log 2 \approx 0.693$. The errors $h - y$ are $-0.5$ and $0.5$, so
+\[
+\frac{\partial J}{\partial w_0} = \frac{-0.5 + 0.5}{2} = 0, \qquad
+\frac{\partial J}{\partial w_1} = \frac{(-0.5)\cdot 2 + 0.5\cdot(-1)}{2} = -0.75 .
+\]
+The new weights are $w = (0,\ 0.075)$. The predictions become $\sigma(0.15) \approx 0.537$ and $\sigma(-0.075) \approx 0.481$, and the cost drops to about $0.639$.
+
+\section{L2 regularization}
+\label{sec:l2}
+
+With 261 features and a few hundred patients, logistic regression can fit the arrhythmia training data almost perfectly by using large weights. L2 regularization makes large weights expensive:
+\begin{equation}
+J_{\lambda}(w) = J(w) + \frac{\lambda}{2}\sum_{j=1}^{m} w_j^2, \qquad
+\frac{\partial J_{\lambda}}{\partial w_j} = \frac{\partial J}{\partial w_j} + \lambda w_j \quad (j \geq 1).
+\end{equation}
+The bias $w_0$ is left out of the penalty because it does not multiply any feature. The update for $j \geq 1$ can be rewritten as
+\begin{equation}
+w_j \leftarrow (1 - \alpha\lambda)\,w_j - \alpha\frac{\partial J}{\partial w_j} ,
+\end{equation}
+which shows that every step first shrinks the weight, by 1\% when $\alpha = \lambda = 0.1$. The penalty is convex, so $J_\lambda$ is convex too.
+
+I chose $\lambda$ by the lowest validation cost, computed without the penalty so that the values can be compared. On arrhythmia this is $\lambda = 0.1$ (Table \ref{tab:lambda}). Smaller values overfit, and at $\lambda = 1$ the model starts to underfit.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{|l|c|c|c|c|c|}
+\hline
+$\lambda$ & 0 & 0.001 & 0.01 & 0.1 & 1 \\ \hline
+Training cost & 0.139 & 0.143 & 0.178 & 0.305 & 0.464 \\ \hline
+Validation cost & 0.748 & 0.727 & 0.611 & 0.486 & 0.519 \\ \hline
+\end{tabular}
+\caption{Cost on the arrhythmia dataset, mean of 5 folds}
+\label{tab:lambda}
+\end{table}
+
+\section{Random Forest}
+
+A decision tree splits the samples with questions of the form $x_j \leq a$. The quality of a split is measured with the Gini impurity. If $p_c$ is the fraction of samples from class $c$ in a set $S$,
+\begin{equation}
+G(S) = 1 - \sum_{c} p_c^2 , \qquad
+\Delta G = G(S) - \frac{|S_l|}{|S|}G(S_l) - \frac{|S_r|}{|S|}G(S_r) .
+\end{equation}
+With two classes $G(S) = 2p(1-p)$, which is 0 for a pure set and reaches its maximum of $0.5$ at $p = 0.5$. At each node the tree takes the split with the largest $\Delta G$. For example, suppose a node with 6 sick and 4 healthy patients is split into $(5, 1)$ and $(1, 3)$. Then $G(S) = 0.48$, $G(S_l) \approx 0.278$, $G(S_r) = 0.375$ and $\Delta G = 0.48 - 0.6\cdot 0.278 - 0.4\cdot 0.375 \approx 0.163$.
+
+A single deep tree changes a lot when the data changes a little. A Random Forest trains $B$ trees ($B = 200$ here) and averages their predicted probabilities. Each tree gets a bootstrap sample, meaning $n$ draws with replacement. A given patient is missed by all the draws with probability $\left(1 - \frac{1}{n}\right)^n \to e^{-1} \approx 0.368$, so a tree sees about 63\% of the patients.
+
+Assume that the tree predictions $T_b$ have variance $\sigma_T^2$ and that any two of them have correlation $\rho$. Then
+\begin{equation}
+\mathrm{Var}\left(\frac{1}{B}\sum_{b=1}^{B} T_b\right)
+= \frac{B\sigma_T^2 + B(B-1)\rho\,\sigma_T^2}{B^2}
+= \rho\,\sigma_T^2 + \frac{1-\rho}{B}\,\sigma_T^2 .
+\end{equation}
+Adding trees only reduces the second term. For independent trees ($\rho = 0$) the variance is $\sigma_T^2/B$, as in the lecture. To lower $\rho$, each split considers a random subset of about $\sqrt{m}$ features, which is 16 for arrhythmia. I used the scikit-learn implementation and chose the maximum depth by validation AUC.
+
+\section{Evaluation}
+
+Accuracy is the fraction of correct predictions, $(TP + TN)/n$. The other metrics are
+\begin{equation}
+P = \frac{TP}{TP + FP}, \quad
+R = \frac{TP}{TP + FN}, \quad
+F_1 = \frac{2PR}{P + R} = \frac{2\,TP}{2\,TP + FP + FN} ,
+\end{equation}
+where $P$ is the precision and $R$ the recall. On the 64 arrhythmia test patients, logistic regression with L2 has $TP = 18$, $TN = 35$, $FP = 2$ and $FN = 9$. This gives an accuracy of $53/64 \approx 0.828$, $P = 18/20 = 0.9$, $R = 18/27 \approx 0.667$ and $F_1 = 36/47 \approx 0.766$.
+
+Lowering the threshold $t$ can only add predicted positives, so recall never decreases, but precision usually does. I picked the $t$ with the best validation $F_1$ from $0.1, 0.2, \dots, 0.9$.
+
+The ROC curve plots the true positive rate against the false positive rate for all thresholds. The area under it is the probability that a random positive sample gets a higher score $s$ than a random negative one:
+\begin{equation}
+AUC = \frac{1}{n_+ n_-}\sum_{i:\,y^{(i)}=1}\ \sum_{k:\,y^{(k)}=0}\left(\mathbf{1}\left[s_i > s_k\right] + \tfrac{1}{2}\,\mathbf{1}\left[s_i = s_k\right]\right),
+\end{equation}
+with $n_+$ positives and $n_-$ negatives. There is no $t$ in this formula, which is why changing the threshold leaves the AUC the same.
+
+The arrhythmia dataset is too small to trust one validation set, so each setting is scored by the mean over 5 stratified folds. The final model is then trained on all the folds and evaluated on the test set. For diabetes, a single split into training, validation and test data is enough.
+
+\end{document}
